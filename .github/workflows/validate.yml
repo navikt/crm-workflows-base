@@ -289,7 +289,7 @@ jobs:
     if: inputs.run-all-validations || needs.detect-changes.outputs.code == 'true' || needs.detect-changes.outputs.metadata == 'true'
     runs-on: ubuntu-latest
     permissions:
-      contents: read # Read access to repository contents
+      contents: write # Required by GitHub's draft conversion mutation
       packages: read # Read access to packages (needed for installing the sf cli pool plugin)
       pull-requests: write # Required to convert failed validation PRs to drafts
     env:
