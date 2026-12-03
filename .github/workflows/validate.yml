@@ -12,6 +12,10 @@ on:
         required: false
         type: boolean
         default: false
+      app-client-id:
+        description: GitHub App client ID used to generate a token for converting PRs to drafts
+        required: true
+        type: string
     secrets:
       DEV_HUB_SFDX_URL:
         required: true
@@ -19,6 +23,9 @@ on:
         required: false
       NODE_AUTH_TOKEN:
         required: false
+      APP_PRIVATE_KEY:
+        description: GitHub App private key used only by the draft job
+        required: true
 permissions: {}
 jobs:
   detect-changes:
@@ -289,12 +296,13 @@ jobs:
     if: inputs.run-all-validations || needs.detect-changes.outputs.code == 'true' || needs.detect-changes.outputs.metadata == 'true'
     runs-on: ubuntu-latest
     permissions:
-      contents: write # Required by GitHub's draft conversion mutation
+      contents: read # Read access to repository contents
       packages: read # Read access to packages (needed for installing the sf cli pool plugin)
-      pull-requests: write # Required to convert failed validation PRs to drafts
     env:
       DEV_HUB_ALIAS: devhub
       SCRATCH_ORG_ALIAS: ciScratch
+    outputs:
+      validation-failed: ${{ steps.test-run.outcome == 'failure' || steps.verify-test-results.outcome == 'failure' }}
     steps:
       - name: Checkout source code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -390,12 +398,29 @@ jobs:
         if: always() && steps.return-scratch-org.outcome == 'failure'
         run: sf org delete scratch --target-org "$SCRATCH_ORG_ALIAS" --no-prompt
 
-      - name: Set PR to draft if Scratch org validation failed
-        if: always() && github.event.pull_request && (steps.test-run.outcome == 'failure' || steps.verify-test-results.outcome == 'failure')
+  set-pr-to-draft:
+    name: Set PR to draft
+    needs: validate-against-pool
+    if: ${{ !cancelled() && github.event.pull_request && needs.validate-against-pool.outputs.validation-failed == 'true' }}
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Generate draft token
+        id: app-token
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3
+        with:
+          client-id: ${{ inputs.app-client-id }}
+          private-key: ${{ secrets.APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+          permission-pull-requests: write
+
+      - name: Set PR to draft
         run: |
           echo "Setting PR to draft due to failed validation"
           gh pr ready "$PR_NUMBER" --undo
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
           GH_REPO: ${{ github.repository }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
