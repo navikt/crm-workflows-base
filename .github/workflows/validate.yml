@@ -291,6 +291,7 @@ jobs:
     permissions:
       contents: read # Read access to repository contents
       packages: read # Read access to packages (needed for installing the sf cli pool plugin)
+      pull-requests: write # Required to convert failed validation PRs to drafts
     env:
       DEV_HUB_ALIAS: devhub
       SCRATCH_ORG_ALIAS: ciScratch
@@ -393,7 +394,8 @@ jobs:
         if: always() && github.event.pull_request && (steps.test-run.outcome == 'failure' || steps.verify-test-results.outcome == 'failure')
         run: |
           echo "Setting PR to draft due to failed validation"
-          gh pr edit ${{ github.event.pull_request.number }} --draft
+          gh pr ready "$PR_NUMBER" --undo
         env:
-          VALIDATION_RESULT: ${{ steps.test-run.outcome }}
-          VERIFY_TEST_RESULTS: ${{ steps.verify-test-results.outputs.is-test-success }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
