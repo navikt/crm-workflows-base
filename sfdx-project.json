@@ -98,7 +98,7 @@
         },
         {
           "package": "crm-henvendelse",
-          "versionNumber": "0.210.0.7"
+          "versionNumber": "0.211.0.3"
         },
         {
           "package": "henvendelse-migrator",
