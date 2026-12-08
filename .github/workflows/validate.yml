@@ -77,6 +77,7 @@ jobs:
       - run: |
           pnpm install --frozen-lockfile
           pnpm prettier . --check
+
   salesforce-code-validation:
     name: Salesforce Code Validation
     runs-on: ubuntu-latest
@@ -86,6 +87,8 @@ jobs:
       contents: read
       security-events: write # Required for uploading SARIF results to GitHub Security tab
       pull-requests: write # Used to create a review of the pull request
+    outputs:
+      validation-succeeded: ${{ steps.check-salesforce-code-analyzer-result.outputs.validation-succeeded }}
     defaults:
       run:
         shell: bash
@@ -241,7 +244,7 @@ jobs:
           category: salesforce-code-analyzer
 
       - name: Check the Salesforce Code Analyzer outputs to determine whether to fail
-        if: ${{ steps.run-code-analyzer.outputs.exit-code > 0 || steps.run-code-analyzer.outputs.num-sev1-violations > 0 || steps.run-code-analyzer.outputs.num-violations > 10 }}
+        id: check-salesforce-code-analyzer-result
         shell: bash
         run: |
           set -euo pipefail
@@ -278,7 +281,9 @@ jobs:
           fi
 
           if (( EXIT_CODE > 0 )) || (( NUM_SEV1_VIOLATIONS > 0 )) || (( totalViolations > MAX_ALLOWED_VIOLATIONS )); then
-            exit 1
+            echo "validation-succeeded=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "validation-succeeded=true" >> "$GITHUB_OUTPUT"
           fi
         env:
           MAX_ALLOWED_VIOLATIONS: 10
@@ -302,7 +307,7 @@ jobs:
       DEV_HUB_ALIAS: devhub
       SCRATCH_ORG_ALIAS: ciScratch
     outputs:
-      validation-failed: ${{ steps.test-run.outcome == 'failure' || steps.verify-test-results.outcome == 'failure' }}
+      validation-succeeded: ${{ steps.verify-test-results.outputs.validation-succeeded }}
     steps:
       - name: Checkout source code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -376,14 +381,20 @@ jobs:
       - name: Verify test results
         id: verify-test-results
         run: |
+          if [ "$IS_TEST_SUCCESS" == "true" ] && [ "$IS_CODE_COVERED" == "true" ]; then
+            echo "Validation succeeded"
+            echo "validation-succeeded=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
           if [ "$IS_TEST_SUCCESS" != "true" ]; then
             echo "Tests failed"
-            exit 1
+            echo "validation-succeeded=false" >> "$GITHUB_OUTPUT"
           fi
 
           if [ "$IS_CODE_COVERED" != "true" ]; then
             echo "Code coverage requirement not met"
-            exit 1
+            echo "validation-succeeded=false" >> "$GITHUB_OUTPUT"
           fi
         env:
           IS_TEST_SUCCESS: ${{ steps.test-run.outputs.is-test-success }}
@@ -401,7 +412,7 @@ jobs:
   set-pr-to-draft:
     name: Set PR to draft
     needs: validate-against-pool
-    if: ${{ !cancelled() && github.event.pull_request && needs.validate-against-pool.outputs.validation-failed == 'true' }}
+    if: ${{ !cancelled() && github.event.pull_request && (needs.validate-against-pool.result == 'failure' || needs.validate-against-pool.outputs.validation-succeeded == 'false') }}
     runs-on: ubuntu-latest
     permissions: {}
     steps:
@@ -424,3 +435,59 @@ jobs:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           GH_REPO: ${{ github.repository }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
+
+  conclude-validation:
+    name: Conclude Validation
+    needs:
+      [
+        detect-changes,
+        validate-project,
+        validate-against-pool,
+        salesforce-code-validation,
+      ]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Echo validation result
+        run: |
+          FAILURE=false
+
+          if [ "$DETECT_CHANGES_RESULT" == "success" ]; then
+            echo ":white_check_mark: Detect changes succeeded" >> $GITHUB_STEP_SUMMARY
+          else
+            echo ":boom: Detect changes failed" >> $GITHUB_STEP_SUMMARY
+            FAILURE=true
+          fi
+
+          if [ "$VALIDATE_PROJECT_RESULT" == "success" ]; then
+            echo ":white_check_mark: Project validation succeeded" >> $GITHUB_STEP_SUMMARY
+          else
+            echo ":boom: Project validation failed" >> $GITHUB_STEP_SUMMARY
+            FAILURE=true
+          fi
+
+          if [[ "$SALESFORCE_CODE_VALIDATION_RESULT" == "success" && "$SALESFORCE_CODE_VALIDATION_SUCCEEDED" == "true" ]] || [ "$SALESFORCE_CODE_VALIDATION_RESULT" == "skipped" ]; then
+            echo ":white_check_mark: Salesforce code validation succeeded" >> $GITHUB_STEP_SUMMARY
+          else
+            echo ":boom: Salesforce code validation failed" >> $GITHUB_STEP_SUMMARY
+            FAILURE=true
+          fi
+
+          if [[ "$VALIDATE_AGAINST_POOL_RESULT" == "success" && "$VALDATE_AGAINST_POOL_SUCCEEDED" == "true" ]] || [ "$VALIDATE_AGAINST_POOL_RESULT" == "skipped" ]; then
+            echo ":white_check_mark: Validation against pool succeeded" >> $GITHUB_STEP_SUMMARY
+          else
+            echo ":boom: Validation against pool failed" >> $GITHUB_STEP_SUMMARY
+            FAILURE=true
+          fi
+
+          if [ "$FAILURE" == "true" ]; then
+            exit 1
+          fi
+        env:
+          VALIDATE_AGAINST_POOL_RESULT: ${{ needs.validate-against-pool.result }}
+          SALESFORCE_CODE_VALIDATION_RESULT: ${{ needs.salesforce-code-validation.result }}
+          VALIDATE_PROJECT_RESULT: ${{ needs.validate-project.result }}
+          DETECT_CHANGES_RESULT: ${{ needs.detect-changes.result }}
+
+          VALDATE_AGAINST_POOL_SUCCEEDED: ${{ needs.validate-against-pool.outputs.validation-succeeded }}
+          SALESFORCE_CODE_VALIDATION_SUCCEEDED: ${{ needs.salesforce-code-validation.outputs.validation-succeeded }}
