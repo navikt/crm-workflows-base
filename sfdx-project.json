@@ -50,7 +50,7 @@
         },
         {
           "package": "crm-platform-access-control",
-          "versionNumber": "0.180.0.2"
+          "versionNumber": "0.182.0.2"
         },
         {
           "package": "crm-platform-reporting",
@@ -66,7 +66,7 @@
         },
         {
           "package": "crm-community-base",
-          "versionNumber": "0.146.0.1"
+          "versionNumber": "0.147.0.4"
         },
         {
           "package": "crm-shared-base",
@@ -94,11 +94,11 @@
         },
         {
           "package": "crm-sf-saf",
-          "versionNumber": "0.47.0.1"
+          "versionNumber": "0.48.0.2"
         },
         {
           "package": "crm-henvendelse",
-          "versionNumber": "0.209.0.2"
+          "versionNumber": "0.211.0.3"
         },
         {
           "package": "henvendelse-migrator",
